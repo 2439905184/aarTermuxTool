@@ -1,26 +1,206 @@
-# this program is for termux use
+# aarTool.nim - 在 Termux 中生成并构建 Android AAR 库工程
+
 import std/cmdline
+import std/os
+import std/osproc
+import std/strutils
+import std/strformat
 
+# 去除首尾空白
+proc trimLines(s: string): string =
+  result = s.strip(leading = false, trailing = true)
+
+# 将包名转换为文件系统路径 (例如 com.example.lib -> com/example/lib)
+proc packageToPath(pkg: string): string =
+  result = pkg.replace('.', '/')
+
+# 创建目录结构
+proc createDirStructure(packageName: string) =
+  let srcPath = "src/main/java/" & packageToPath(packageName)
+  createDir(srcPath)
+  createDir("src/main/resources")
+  createDir("src/androidTest/java")
+  createDir("src/test/java")
+
+# 生成 AndroidManifest.xml
+proc generateManifest(packageName: string, minSdk: int, targetSdk: int) =
+  let manifest = fmt"""<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="{packageName}">
+
+    <!-- 库通常不需要任何权限，这里留空 -->
+    <application/>
+
+</manifest>
+"""
+  writeFile("src/main/AndroidManifest.xml", manifest)
+
+# 生成一个示例 Java 类（你也可以改为 Kotlin，但需要额外配置）
+proc generateExampleClass(packageName: string, libName: string) =
+  let pkgPath = packageToPath(packageName)
+  let className = libName.capitalizeAscii() & "Library"
+  let classContent = fmt"""package {packageName};
+
+public class {className} {
+    public static String getVersion() {
+        return "1.0.0";
+    }
+}
+"""
+  writeFile(fmt"src/main/java/{pkgPath}/{className}.java", classContent)
+
+# 生成 build.gradle (Module: app)
+proc generateBuildGradle(packageName: string, compileSdk: int, minSdk: int, targetSdk: int, libName: string) =
+  let content = fmt"""plugins {{
+    id 'com.android.library'
+    id 'maven-publish'
+}}
+
+android {{
+    compileSdk {compileSdk}
+
+    defaultConfig {{
+        minSdk {minSdk}
+        targetSdk {targetSdk}
+        versionCode 1
+        versionName "1.0.0"
+        consumerProguardFiles "consumer-rules.pro"
+    }}
+
+    buildTypes {{
+        release {{
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }}
+    }}
+}}
+
+dependencies {{
+    implementation 'androidx.annotation:annotation:1.6.0'
+}}
+"""
+  writeFile("build.gradle", content)
+
+# 生成 settings.gradle
+proc generateSettingsGradle(libName: string) =
+  let content = fmt"""rootProject.name = '{libName}'
+"""
+  writeFile("settings.gradle", content)
+
+# 生成 gradle.properties（可选，用于设置 JVM 内存等）
+proc generateGradleProperties() =
+  let content = """org.gradle.jvmargs=-Xmx1024m
+android.useAndroidX=true
+"""
+  writeFile("gradle.properties", content)
+
+# 生成 gradle wrapper (通过调用 gradle wrapper 命令)
+proc generateGradleWrapper() =
+  # 如果已经有 gradlew，则跳过；否则调用系统 gradle 生成 wrapper
+  if not fileExists("gradlew"):
+    echo "正在生成 Gradle Wrapper..."
+    let result = execCmd("gradle wrapper")
+    if result != 0:
+      echo "警告: 自动生成 wrapper 失败，请手动执行 'gradle wrapper'"
+    else:
+      # 给 gradlew 添加执行权限
+      setFilePermissions("gradlew", {fpUserExec, fpUserWrite, fpUserRead})
+      echo "✓ Gradle Wrapper 已生成"
+
+# init 命令: 交互式创建工程
 proc init() =
-  echo "请输入包名"
-  var packageName = stdin.readLine()
-  echo "请输入sdk版本"
-  var sdkVersion = stdin.readLine()
+  echo "=== Android Library 工程生成器 ==="
+  echo "请输入包名 (如 com.example.mylib):"
+  var packageName = stdin.readLine().trimLines()
+  while packageName == "":
+    echo "包名不能为空，请重新输入:"
+    packageName = stdin.readLine().trimLines()
 
+  echo "请输入库名 (如 mylib，将用作目录和类名前缀):"
+  var libName = stdin.readLine().trimLines()
+  if libName == "":
+    libName = "mylib"
+
+  echo "请输入 compileSdk 版本 (例如 34):"
+  var compileSdk = stdin.readLine().trimLines()
+  if compileSdk == "":
+    compileSdk = "34"
+  let compileSdkInt = parseint(compileSdk)
+
+  echo "请输入 minSdk 版本 (例如 21):"
+  var minSdk = stdin.readLine().trimLines()
+  if minSdk == "":
+    minSdk = "21"
+  let minSdkInt = parseInt(minSdk)
+
+  echo "请输入 targetSdk 版本 (例如 34):"
+  var targetSdk = stdin.readLine().trimLines()
+  if targetSdk == "":
+    targetSdk = compileSdk
+  let targetSdkInt = parseInt(targetSdk)
+
+  # 创建工程目录（当前目录下）
+  let projectDir = libName
+  createDir(projectDir)
+  setCurrentDir(projectDir)
+
+  echo "正在生成工程结构..."
+  createDirStructure(packageName)
+  generateManifest(packageName, minSdkInt, targetSdkInt)
+  generateExampleClass(packageName, libName)
+  generateBuildGradle(packageName, compileSdkInt, minSdkInt, targetSdkInt, libName)
+  generateSettingsGradle(libName)
+  generateGradleProperties()
+  generateGradleWrapper()
+
+  echo fmt"✓ Android Library 工程已创建在目录: {projectDir}"
+  echo "\n接下来你可以:"
+  echo "  cd {projectDir}"
+  echo "  执行 ../aarTool build  来编译 AAR"
+
+# build 命令: 编译 AAR
 proc build() =
-  #os.execv("gradlew build")
+  # 检查当前目录是否存在 build.gradle 和 gradlew
+  if not fileExists("build.gradle"):
+    echo "错误: 当前目录不是有效的 Android Gradle 工程 (缺少 build.gradle)"
+    return
+  if not fileExists("gradlew"):
+    echo "警告: 没有找到 gradlew 脚本，尝试使用系统 gradle 命令..."
+    let result = execCmd("gradle build")
+    if result != 0:
+      echo "构建失败，请确保已安装 gradle 或执行 'gradle wrapper'"
+    else:
+      echo "✓ AAR 已生成在 build/outputs/aar/"
+    return
+  # 使用项目内的 gradlew
+  echo "正在编译 AAR，请稍候..."
+  let result = execCmd("./gradlew build")
+  if result == 0:
+    echo "✓ 编译成功！AAR 文件位于: build/outputs/aar/"
+  else:
+    echo "编译失败，请检查错误信息"
 
-  discard
-
+# help 命令
 proc help() =
-  echo "aarTool init"
-  echo "aarTool build"
-  echo "aarTool help"
+  echo "aarTool - Android Library 工程生成与构建工具"
+  echo "用法:"
+  echo "  aarTool init    - 交互式创建一个新的 Android Library 工程"
+  echo "  aarTool build   - 在当前目录下编译 AAR (需要已存在 gradle 工程)"
+  echo "  aarTool help    - 显示本帮助"
 
-var params = commandLineParams()
-if params[0] == "help":
-  help()
-elif params[0] == "init":
-  init()
-elif params[0] == "build":
-  build()
+# 主入口
+when isMainModule:
+  let args = commandLineParams()
+  if args.len == 0:
+    help()
+  else:
+    case args[0]
+    of "init":
+      init()
+    of "build":
+      build()
+    of "help":
+      help()
+    else:
+      echo "未知命令: ", args[0]
+      help()
