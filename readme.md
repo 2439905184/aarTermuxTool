@@ -3,8 +3,5 @@
 
 编译
 ```
-```
-````
-```
-nim c aarTool.nim
+nim c aarTool.ni
 ```
