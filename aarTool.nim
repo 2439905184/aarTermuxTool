@@ -22,46 +22,36 @@ proc createDirStructure(packageName: string) =
   createDir("src/androidTest/java")
   createDir("src/test/java")
 
-# 生成 AndroidManifest.xml
-proc generateManifest(packageName: string, minSdk: int, targetSdk: int) =
-  let manifest = fmt"""<?xml version="1.0" encoding="utf-8"?>
+# ========== 模板常量定义（使用 $1, $2 ... 占位符）==========
+const manifestTemplate = """<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="{packageName}">
+    package="$1">
 
-    <!-- 库通常不需要任何权限，这里留空 -->
     <application/>
 
 </manifest>
 """
-  writeFile("src/main/AndroidManifest.xml", manifest)
 
-# 生成一个示例 Java 类（你也可以改为 Kotlin，但需要额外配置）
-proc generateExampleClass(packageName: string, libName: string) =
-  let pkgPath = packageToPath(packageName)
-  let className = libName.capitalizeAscii() & "Library"
-  let classContent = fmt"""package {packageName};
+const classTemplate = """package $1;
 
-public class {className} {
+public class $2 {
     public static String getVersion() {
         return "1.0.0";
     }
 }
 """
-  writeFile(fmt"src/main/java/{pkgPath}/{className}.java", classContent)
 
-# 生成 build.gradle (Module: app)
-proc generateBuildGradle(packageName: string, compileSdk: int, minSdk: int, targetSdk: int, libName: string) =
-  let content = fmt"""plugins {{
+const buildGradleTemplate = """plugins {{
     id 'com.android.library'
     id 'maven-publish'
 }}
 
 android {{
-    compileSdk {compileSdk}
+    compileSdk $1
 
     defaultConfig {{
-        minSdk {minSdk}
-        targetSdk {targetSdk}
+        minSdk $2
+        targetSdk $3
         versionCode 1
         versionName "1.0.0"
         consumerProguardFiles "consumer-rules.pro"
@@ -79,31 +69,45 @@ dependencies {{
     implementation 'androidx.annotation:annotation:1.6.0'
 }}
 """
-  writeFile("build.gradle", content)
 
-# 生成 settings.gradle
-proc generateSettingsGradle(libName: string) =
-  let content = fmt"""rootProject.name = '{libName}'
+const settingsGradleTemplate = """rootProject.name = '$1'
 """
-  writeFile("settings.gradle", content)
 
-# 生成 gradle.properties（可选，用于设置 JVM 内存等）
-proc generateGradleProperties() =
-  let content = """org.gradle.jvmargs=-Xmx1024m
+const gradlePropertiesTemplate = """org.gradle.jvmargs=-Xmx1024m
 android.useAndroidX=true
 """
-  writeFile("gradle.properties", content)
+
+# ========== 生成函数 ==========
+proc generateManifest(packageName: string, minSdk: int, targetSdk: int) =
+  let manifest = manifestTemplate % [packageName]
+  writeFile("src/main/AndroidManifest.xml", manifest)
+
+proc generateExampleClass(packageName: string, libName: string) =
+  let pkgPath = packageToPath(packageName)
+  let className = libName.capitalizeAscii() & "Library"
+  let classContent = classTemplate % [packageName, className]
+  writeFile(fmt"src/main/java/{pkgPath}/{className}.java", classContent)
+
+proc generateBuildGradle(packageName: string, compileSdk: int, minSdk: int, targetSdk: int, libName: string) =
+  # 注意：build.gradle 模板中使用了三个占位符：compileSdk, minSdk, targetSdk
+  let content = buildGradleTemplate % [$compileSdk, $minSdk, $targetSdk]
+  writeFile("build.gradle", content)
+
+proc generateSettingsGradle(libName: string) =
+  let content = settingsGradleTemplate % [libName]
+  writeFile("settings.gradle", content)
+
+proc generateGradleProperties() =
+  writeFile("gradle.properties", gradlePropertiesTemplate)
 
 # 生成 gradle wrapper (通过调用 gradle wrapper 命令)
 proc generateGradleWrapper() =
-  # 如果已经有 gradlew，则跳过；否则调用系统 gradle 生成 wrapper
   if not fileExists("gradlew"):
     echo "正在生成 Gradle Wrapper..."
     let result = execCmd("gradle wrapper")
     if result != 0:
       echo "警告: 自动生成 wrapper 失败，请手动执行 'gradle wrapper'"
     else:
-      # 给 gradlew 添加执行权限
       setFilePermissions("gradlew", {fpUserExec, fpUserWrite, fpUserRead})
       echo "✓ Gradle Wrapper 已生成"
 
@@ -125,7 +129,7 @@ proc init() =
   var compileSdk = stdin.readLine().trimLines()
   if compileSdk == "":
     compileSdk = "34"
-  let compileSdkInt = parseint(compileSdk)
+  let compileSdkInt = parseInt(compileSdk)
 
   echo "请输入 minSdk 版本 (例如 21):"
   var minSdk = stdin.readLine().trimLines()
@@ -139,7 +143,6 @@ proc init() =
     targetSdk = compileSdk
   let targetSdkInt = parseInt(targetSdk)
 
-  # 创建工程目录（当前目录下）
   let projectDir = libName
   createDir(projectDir)
   setCurrentDir(projectDir)
@@ -160,7 +163,6 @@ proc init() =
 
 # build 命令: 编译 AAR
 proc build() =
-  # 检查当前目录是否存在 build.gradle 和 gradlew
   if not fileExists("build.gradle"):
     echo "错误: 当前目录不是有效的 Android Gradle 工程 (缺少 build.gradle)"
     return
@@ -172,7 +174,6 @@ proc build() =
     else:
       echo "✓ AAR 已生成在 build/outputs/aar/"
     return
-  # 使用项目内的 gradlew
   echo "正在编译 AAR，请稍候..."
   let result = execCmd("./gradlew build")
   if result == 0:
