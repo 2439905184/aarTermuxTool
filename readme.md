@@ -3,5 +3,5 @@
 
 编译
 ```
-nim c aarTool.ni
+nim c -d:release aarTool.nim
 ```
